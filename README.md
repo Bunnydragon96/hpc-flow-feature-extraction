@@ -41,6 +41,7 @@ code/
   python/ref_python.py    independent plain-Python reference
   python/verify.py        correctness tests
   python/run_benchmarks.py, make_plots.py, plot_style.py
+  python/trace_stats.py, flow_sizes.py   flow-size statistics of the real batch (inputs of make_plots.py)
   configs/*.json          experiment matrices
   scripts/run_on_gpu_host.sh
 results/<machine>/        raw results (JSON lines), environment, logs, test output
@@ -122,6 +123,8 @@ outputs are in `results/*/verify_output.txt`.
 cd code
 ../.venv/bin/python python/run_benchmarks.py --config configs/media_vm.json --out ../results/media_vm   # GPU machine, about 40 minutes
 ../.venv/bin/python python/run_benchmarks.py --config configs/mac_m4.json --out ../results/mac_m4       # CPU only, about 4 minutes
+../.venv/bin/python python/trace_stats.py ../data/mawi_60s.pkt > ../results/trace_stats.json
+../.venv/bin/python python/flow_sizes.py ../data/mawi_60s.pkt > ../results/flow_sizes.json
 ../.venv/bin/python python/make_plots.py                                                                 # figures, tables, summary.csv
 cd ../report && tectonic report.tex
 ```

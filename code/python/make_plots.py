@@ -348,6 +348,7 @@ def part_scaling(vm, mac):
             num("macReal" + ("Part" if impl == "omp-part" else "Merge") + "Best", "%.2f" % max(seq / t[k] for k in mts))
         write("mac.tex", lines)
         num("macRealSeq", fmt_ms(seq))
+        num("rtMacPart", "%.0f" % (60.0 / get(mac, "real", "omp-part", threads=8)))
         num("macRealSeqMpps", "%.1f" % (sel(mac, part="real", impl="seq")[0]["n"] / seq / 1e6))
 
 
@@ -531,6 +532,12 @@ def part_real(vm):
     num("realF", "%.1f" % (r["nflows"] / 1e6))
     num("realTop", "%.1f" % (100.0 * r["top_flow_packets"] / r["n"]))
     num("realGbps", "%.1f" % (r["bytes"] * 8 / 60 / 1e9))
+    num("realPktRate", "%.0f" % (r["n"] / 60 / 1e3))   # thousand packets per second on the link
+    for impl, nm in (("seq", "Seq"), ("omp-part", "Part"), ("gpu-chunk", "Chunk"), ("gpu-atomic", "Atomic")):
+        q = sel(vm, part="real", impl=impl, input_base="mawi_60s.pkt")
+        if impl.startswith("omp"):
+            q = sel(q, threads=8)
+        num("rt" + nm, "%.0f" % (60.0 / med(q)))
     for impl, nm in (("omp-part", "Part"), ("omp-merge", "Merge")):
         seq = med(sel(vm, part="real", impl="seq", input_base="mawi_60s.pkt"))
         t1 = med(sel(vm, part="real", impl=impl, input_base="mawi_60s.pkt", threads=1))
@@ -589,7 +596,11 @@ def part_mpi(vm):
             num("mpiCollectShare", "%.0f" % (100 * (f - s) / f))
             num("mpiCollectSlow", "%.1f" % (f / s))
     write("mpi2.tex", lines)
-    rf = sel(vm, part="mpi_collect", collect="features", procs=8)[0]
+    rf8 = sel(vm, part="mpi_collect", collect="features", procs=8)
+    num("mpiCollectFeatS", "%.1f" % statistics.median([x["collect_s"] for x in rf8]))
+    num("mpiCollectFeatWall", "%.1f" % med(rf8, "wall_s"))
+    num("mpiCollectSumWall", "%.1f" % med(sel(vm, part="mpi_collect", collect="summary", procs=8), "wall_s"))
+    rf = rf8[0]
     num("mpiCollectGB", "%.1f" % (rf["flows"] * 248 / 1e9))
     hy = {p: wall("mpi_hybrid", procs=p, threads=8 // p) for p in procs}
     bestp = min(hy, key=hy.get)
@@ -597,6 +608,51 @@ def part_mpi(vm):
     num("mpiHybridBestS", "%.2f" % hy[bestp])
     num("mpiHybridBestMpps", "%.1f" % (r["packets"] / hy[bestp] / 1e6))
     num("mpiHybridSp", "%.1f" % (t1 / hy[bestp]))
+
+
+# ------------------------------------------------------------------ flow sizes
+def part_flowsizes():
+    d = json.load(open(os.path.join(RES, "flow_sizes.json")))
+    fig, ax = plt.subplots(figsize=(COL_W, 2.35))
+    sty = {"real, 60 s": dict(color=ps.SEQ_COLOR, linewidth=2.0),
+           "synthetic, s = 0": dict(color=ps.RAMP5[0]), "synthetic, s = 1": dict(color=ps.RAMP5[2]),
+           "synthetic, s = 1.5": dict(color=ps.RAMP5[4])}
+    for name in ["real, 60 s", "synthetic, s = 0", "synthetic, s = 1", "synthetic, s = 1.5"]:
+        v = d[name]
+        ax.step(v["k"], v["ccdf"], where="post", label=name, **sty[name])
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    ax.set_xlabel("packets in the flow, $k$")
+    ax.set_ylabel("fraction of flows with $\\geq k$ packets")
+    ax.set_ylim(1e-7, 1.5)
+    ax.minorticks_off()
+    ax.legend(loc="lower left", handlelength=1.8)
+    save(fig, "flow_sizes.pdf")
+    r = d["real, 60 s"]
+    num("realMaxFlow", "{:,}".format(r["max"]).replace(",", "{,}"))
+
+
+# ------------------------------------------------------------------ console output
+def part_console():
+    """Renders the saved terminal output of one run as a figure. Long lines are
+    wrapped at a fixed column, as a terminal window of that width would show them."""
+    lines = open(os.path.join(RES, "media_vm", "demo_output.txt")).read().rstrip("\n").split("\n")
+    cols = 104
+    rows = []
+    for ln in lines:
+        while len(ln) > cols:
+            rows.append(ln[:cols])
+            ln = ln[cols:]
+        rows.append(ln)
+    lh = 0.118
+    fig = plt.figure(figsize=(FULL_W, lh * len(rows) + 0.16))
+    fig.patch.set_facecolor("#f4f4f1")
+    for i, t in enumerate(rows):
+        fig.text(0.012, 1 - (0.08 + lh * (i + 0.5)) / (lh * len(rows) + 0.16), t, family="DejaVu Sans Mono",
+                 fontsize=6.9, color=("#1c5cab" if t.startswith("$") else "#0b0b0b"), va="center", ha="left")
+    fig.savefig(os.path.join(FIG, "console_gpu_real.pdf"), facecolor=fig.get_facecolor(), bbox_inches=None,
+                pad_inches=0)
+    plt.close(fig)
 
 
 def main():
@@ -609,11 +665,12 @@ def main():
     done = []
     for name, fn in [("size", lambda: part_size(vm)), ("skew", lambda: part_skew(vm)), ("flows", lambda: part_flows(vm)),
                      ("scaling", lambda: part_scaling(vm, mac)), ("gpu", lambda: part_gpu(vm)),
-                     ("contention", lambda: part_contention(vm)), ("real", lambda: part_real(vm)), ("mpi", lambda: part_mpi(vm))]:
+                     ("contention", lambda: part_contention(vm)), ("real", lambda: part_real(vm)), ("mpi", lambda: part_mpi(vm)),
+                     ("flowsizes", part_flowsizes), ("console", part_console)]:
         try:
             fn()
             done.append(name)
-        except (KeyError, IndexError, statistics.StatisticsError) as e:
+        except (KeyError, IndexError, statistics.StatisticsError, FileNotFoundError) as e:
             print("skipped %s (data missing: %s)" % (name, e))
     # verification counts
     for host, macro in (("media_vm", "nchecks"), ("mac_m4", "nchecksMac")):

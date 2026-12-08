@@ -52,6 +52,12 @@ Architecture (CUDA)~\cite{cuda} for the GPU, and the Message Passing Interface
 of packet capture (PCAP) files among processes.
 
 \subsection{Contributions}
+The study answers four questions. (Q1) How much faster than a sequential
+baseline are multithreaded and GPU versions, as the input grows? (Q2) How do
+skew and the number of flows change which strategy is best? (Q3) How do the
+versions scale with threads and processes, and what limits them (contention,
+memory, transfers, communication)? (Q4) Do the results hold on real traffic?
+Sections~III-C to III-I answer them. Our contributions are:
 \begin{itemize}
 \item A packet-to-flow pipeline that computes \nfeat{} features per flow,
 including order-dependent ones, with a sequential baseline, two OpenMP

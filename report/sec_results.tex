@@ -4,12 +4,13 @@
 The main platform is a Linux virtual machine with 8 virtual processors of an
 Intel Core i7-6700 (3.4\,GHz, a processor with 4 cores and 8 hardware threads),
 19\,GiB of memory and an NVIDIA Quadro P2000 GPU (5\,GiB, 2017). The software is
-Ubuntu 24.04, the GNU Compiler Collection (GCC) 13.3 with \code{-O3 -march=native}, CUDA 12.0, Open MPI 4.1.6
+Ubuntu 24.04, GCC 13.3 with \code{-O3 -march=native}, CUDA 12.0, Open MPI 4.1.6
 and MPI4Py 4.1.2. A second platform, used for the processor versions only, is
 an Apple M4 with 4 performance and 6 efficiency cores and GCC 16.2.
 
 Each configuration runs 2 warm-up repetitions and 7 timed repetitions in one
-process, and we report the median. The time covers everything from packets in
+process, and we report the median. MPI configurations are launched 5 times
+and the contention micro-benchmark repeats 5 times. The time covers everything from packets in
 host memory to flow records in host memory; for the GPU it includes the upload
 and the download. Reading or generating the input is excluded. Large buffers
 are recycled between repetitions, as a pipeline that processes one batch after
@@ -21,11 +22,15 @@ $2^{24}$ packets and $2^{20}$ flows.
 \subsection{Correctness}
 All \nchecks{} checks of the test suite pass on the main platform and all
 \nchecksMac{} on the second one. Flow-record accuracy is 100\%: the integer
-accumulators of every parallel version are identical to the baseline, and the
-largest relative difference in a derived feature is below $10^{-15}$ (the
-entropy, which uses a logarithm). The baseline agrees with the independent
+accumulators of every parallel version are identical to the baseline. The
+OpenMP versions also give bit-identical derived features. The GPU versions
+differ only in the entropy, by at most $8.9\times10^{-16}$ relative, which we
+attribute to the GPU's own logarithm function. Fig.~\ref{fig:console} shows
+one checked run on the real trace and the end of the test log. The baseline agrees with the independent
 Python reference on all its inputs, including the first 60{,}000 packets of the
 real trace.
+
+
 
 \subsection{Runtime and speedup versus problem size}
 Fig.~\ref{fig:size} shows the throughput for $2^{20}$ to $2^{25}$ packets with
@@ -39,7 +44,7 @@ because its table stops fitting in the cache. The partitioned and GPU
 versions keep an almost constant throughput, so their speedup grows with the
 problem size.
 
-\begin{figure}[H]
+\begin{figure}[tb]
 \centering
 \includegraphics[width=\linewidth]{throughput_vs_size.pdf}
 \caption{Throughput versus batch size on synthetic traffic ($s=1$). OpenMP
@@ -114,8 +119,8 @@ For \code{omp-part} at $s=0$ the speedup over the baseline is
 parallelism: with one thread the partitioned algorithm is already
 \ssPartZeroOne\x{} faster than the baseline because each partition fits in the
 cache. Against its own one-thread time, 4 threads give \ssPartZeroSelfFour\x{}
-and 8 threads \ssPartZeroSelf\x. The curves flatten after 4 threads
-because the machine has 4 physical cores. At $s=1.5$ the load imbalance limits
+and 8 threads \ssPartZeroSelf\x. We attribute the flattening after 4
+threads to the 4 physical cores of the processor. At $s=1.5$ the load imbalance limits
 \code{omp-part} to \ssPartHiEight\x, while \code{omp-merge} reaches
 \ssMergeHiEight\x{} (\ssMergeHiSelf\x{} against its own one-thread time).
 
@@ -172,7 +177,8 @@ Table~\ref{tab:mac} repeats the experiment on the Apple M4, including the
 one-minute real batch. The pattern is the same, and the programs scale
 further: \code{omp-part} reaches \macPartZeroTen\x{} over the baseline with 10
 threads at $s=0$, and \code{omp-merge} reaches \macMergeHiTen\x{} at $s=1.5$.
-Gains are smaller beyond 4 threads, where the efficiency cores come into use.
+Gains are smaller beyond 4 threads, which we attribute to the efficiency
+cores coming into use.
 
 \begin{table}[H]
 \centering\footnotesize
@@ -196,8 +202,9 @@ traffic, 8 threads on a shared table are \contLockZero\x{} (locks) and
 \contAtomicZero\x{} (atomics) faster than one thread. At $s=1.5$ the shared
 table with locks drops to \contLockHiMpps{} million packets per second, 3 times
 \emph{slower} than one thread (\contSeqHi{} million), and at $s=2$ it is
-\contLockTwo{} times slower: the threads take turns on the record of the
-largest flow and its cache line moves between cores on every update. Private
+\contLockTwo{} times slower. We attribute this to the threads taking turns on
+the record of the largest flow, whose cache line moves between cores on every
+update. Private
 tables with a merge reach \contLocalHiMpps{} million packets per second at
 $s=1.5$.
 
@@ -237,11 +244,11 @@ the real batch in \xferTotalPinDirect\,ms and the worst in
 threads per block matters little: the kernels are simple maps limited by
 memory, and the spread is \tpbSpreadAtomic\% for \code{gpu-atomic} and
 \tpbSpreadChunk\% for \code{gpu-chunk}. The chunk size matters a lot. With one
-packet per thread and $s=1.5$ the reduction takes \chunkHiOne\,ms, because
-thousands of threads update the same record atomically. With 8 packets per
+packet per thread and $s=1.5$ the reduction takes \chunkHiOne\,ms, which we
+attribute to thousands of threads updating the same record atomically. With 8 packets per
 thread it takes \chunkHiBest\,ms. Larger chunks are slower again
-(\chunkHiLast\,ms at 255) because each thread then reads a long private range
-and neighboring threads no longer touch neighboring memory. We use 8 as the
+(\chunkHiLast\,ms at 255), probably because each thread then reads a long
+private range and neighboring threads no longer read neighboring memory. We use 8 as the
 default.
 
 \begin{table}[H]
@@ -273,11 +280,11 @@ Table~\ref{tab:real} gives the results on the real trace. In one minute,
 \realSingle\% of the flows have a single packet, and \realHalfFlows{} flows
 (\realHalfPct\% of them) carry half of the packets. The three GPU kernels are
 equivalent here, about 4.3\x{} faster than the baseline (\realChunkMpps{}
-million packets per second), and the speedup holds up to the largest batch
-that fits in the 5\,GiB of the GPU. \code{omp-part} reaches \realPartSp\x{} and
-\code{omp-merge} \realMergeSp\x. The gains are smaller than on synthetic
-traffic because there is one record for every 2.4 packets: producing 789\,MB
-of output is a large part of the work for every version.
+million packets per second), and the speedup holds for the largest batch we
+tested (4 minutes, 29.6 million packets). \code{omp-part} reaches \realPartSp\x{} and
+\code{omp-merge} \realMergeSp\x. We attribute the smaller gains to the output:
+there is one record for every 2.4 packets, so producing 789\,MB of records is
+a large part of the work for every version.
 
 On the Apple M4 (Table~\ref{tab:mac}) the baseline processes the one-minute
 batch in \macRealSeq\,ms (\macRealSeqMpps{} million packets per second) and
@@ -285,6 +292,13 @@ batch in \macRealSeq\,ms (\macRealSeqMpps{} million packets per second) and
 81\,ms, less than the \xferTotalPinDirect\,ms of the GPU pipeline on the
 main platform: a current processor with the partitioned algorithm outruns
 this 2017 GPU on mice-dominated traffic.
+
+For monitoring, a useful application measure is how much faster than real
+time a batch is processed. The link carries \realPktRate{} thousand packets per
+second. The baseline processes one minute of it \rtSeq{} times faster than
+real time, \code{omp-part} \rtPart{} times and \code{gpu-chunk} \rtChunk{}
+times; \code{omp-part} on the Apple M4 reaches \rtMacPart{} times. All versions
+keep up with this link with a wide margin.
 
 \begin{table}[H]
 \centering\footnotesize
@@ -308,13 +322,13 @@ The 15-minute trace was cut into 30 batches of 30 seconds
 Table~\ref{tab:mpi} and Fig.~\ref{fig:scaling}(c) show the results with the
 sequential kernel in every process. One process needs \mpiOneWall\,s. With 4
 processes the speedup is \mpiStaticSpFour\x, and with 8 it is only
-\mpiStaticSp\x{} (efficiency \mpiStaticEff\%). The cause is not communication:
-the summaries are tiny and the shared counter of the dynamic schedule costs
-\mpiSchedMs\,ms in total. The kernel is limited by memory. When we run
+\mpiStaticSp\x{} (efficiency \mpiStaticEff\%). We attribute the limit to memory, not
+to communication: the summaries are tiny and the shared counter of the dynamic schedule costs
+\mpiSchedMs\,ms in total. When we run
 independent copies of the sequential program on one batch, each copy takes
 0.50\,s alone, 0.81\,s with 4 copies and 1.53\,s with 8 copies. The same test
 on an input that fits in the cache takes 0.23\,s alone, 0.24\,s with 4 copies
-and 0.56\,s with 8, which is the effect of having 4 physical cores.
+and 0.56\,s with 8, which points to the 4 physical cores.
 
 \begin{table}[H]
 \centering\footnotesize
@@ -344,7 +358,8 @@ with 4.
 efficiency is \mpiWeakEff\% at 8 processes, for the same memory reason.
 Collecting all flow records at process 0 instead of summaries is expensive:
 for 8 batches (\mpiCollectGB\,GB of records) and 8 processes the wall time
-grows \mpiCollectSlow\x{} and the collection takes \mpiCollectShare\% of it. A
+grows from \mpiCollectSumWall{} to \mpiCollectFeatWall\,s, and
+\mpiCollectFeatS\,s of it is spent in the collection. A
 real deployment should write the records where they are produced. Finally,
 combining both models, 2 processes with 4 threads of \code{omp-part} each
 process the whole trace in \mpiHybridBestS\,s (\mpiHybridBestMpps{} million

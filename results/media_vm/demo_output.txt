@@ -1,0 +1,10 @@
+$ ./flowfeat --input ../data/mawi_60s.pkt --impl gpu-chunk --check --warmup 2 --quiet
+Packets: 7708578 (5984.3 MB of traffic, 60.000 s of capture), file ../data/mawi_60s.pkt
+Implementation: gpu-chunk on Quadro P2000, 256 threads per block
+Run 1: 0.2045 s  (37.70 million packets/s)  flows 3180337  checksum 58ff640d4498a6a0  matches the sequential reference (max relative difference 5.4e-16)
+    h2d 0.0125 s; flow_id 0.0101 s; sort 0.0084 s; gather 0.0117 s; reduce 0.0568 s; finalize 0.0154 s; d2h 0.0896 s; host_copy 0.0000 s;
+$ tail -n 4 ../results/media_vm/verify_output.txt
+PASS  mpi_flows p=5 dynamic features omp-part x2 = one process
+PASS  mpi_flows p=12 dynamic summary omp-merge x1 = one process
+
+495 checks passed, 0 failed
